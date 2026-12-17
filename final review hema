@@ -1,0 +1,124 @@
+CREATE TABLE departments (
+  dept_id SERIAL PRIMARY KEY,
+  dept_name VARCHAR(50) UNIQUE NOT NULL
+);
+
+CREATE TABLE employees (
+  emp_id SERIAL PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  email VARCHAR(100) UNIQUE NOT NULL,
+  designation VARCHAR(50) NOT NULL,
+  salary NUMERIC(10,2) CHECK (salary > 0),
+  hire_date DATE NOT NULL,
+  dept_id INT REFERENCES departments(dept_id)
+);
+
+CREATE TABLE projects (
+  project_id INT PRIMARY KEY,
+  project_name VARCHAR(80) NOT NULL,
+  dept_id INT REFERENCES departments(dept_id)
+);
+
+CREATE TABLE performance (
+  perf_id SERIAL PRIMARY KEY,
+  emp_id INT REFERENCES employees(emp_id) ON DELETE CASCADE,
+  project_id INT REFERENCES projects(project_id),
+  score NUMERIC(5,2) CHECK (score BETWEEN 0 AND 100),
+  UNIQUE (emp_id, project_id)
+);
+
+CREATE TABLE attendance (
+  att_id SERIAL PRIMARY KEY,
+  emp_id INT REFERENCES employees(emp_id) ON DELETE CASCADE,
+  month_name VARCHAR(15) NOT NULL,
+  working_days INT NOT NULL,
+  days_present INT NOT NULL CHECK (days_present <= working_days),
+  UNIQUE (emp_id, month_name)
+);
+
+INSERT INTO departments (dept_name) VALUES ('IT'), ('Finance');
+
+INSERT INTO employees (name, email, designation, salary, hire_date, dept_id) VALUES
+('Arjun Mehta','arjun@company.com','Developer',60000,'2022-03-14',1),
+('Divya Menon','divya@company.com','Tester',45000,'2023-01-09',1),
+('Rohit Verma','rohit@company.com','Accountant',52000,'2021-07-19',2),
+('Sana Khan','sana@company.com','Analyst',48000,'2023-06-05',2),
+('Vikram Singh','vikram@company.com','Team Lead',85000,'2019-11-25',1);
+
+INSERT INTO projects VALUES
+(101,'Inventory Portal',1),(102,'Payroll Module',1);
+
+INSERT INTO performance (emp_id, project_id, score) VALUES
+(1,101,88),(1,102,79),(2,101,72),(2,102,65),(3,101,91),
+(3,102,84),(4,101,55),(4,102,48),(5,101,80),(5,102,86);
+
+INSERT INTO attendance (emp_id, month_name, working_days, days_present) VALUES
+(1,'August',26,24),(1,'September',25,23),(2,'August',26,21),(2,'September',25,20),
+(3,'August',26,26),(3,'September',25,25),(4,'August',26,14),(4,'September',25,13),
+(5,'August',26,24),(5,'September',25,22);
+
+-- 1. Employees with their department
+SELECT e.emp_id, e.name, e.designation, d.dept_name, e.salary
+FROM employees e JOIN departments d ON e.dept_id = d.dept_id
+ORDER BY e.emp_id;
+
+-- 2. Project-wise performance score
+SELECT e.name, p.project_name, pf.score
+FROM performance pf
+JOIN employees e ON pf.emp_id = e.emp_id
+JOIN projects p ON pf.project_id = p.project_id
+ORDER BY e.name, p.project_name;
+
+-- 3. Average performance with grade
+SELECT e.name, ROUND(AVG(pf.score),2) AS avg_score,
+  CASE WHEN AVG(pf.score) >= 85 THEN 'A'
+       WHEN AVG(pf.score) >= 70 THEN 'B'
+       WHEN AVG(pf.score) >= 55 THEN 'C'
+       ELSE 'D' END AS grade
+FROM employees e JOIN performance pf ON e.emp_id = pf.emp_id
+GROUP BY e.emp_id, e.name
+ORDER BY avg_score DESC;
+
+-- 4. Overall attendance percentage
+SELECT e.name,
+  SUM(a.days_present) AS present,
+  SUM(a.working_days) AS working,
+  ROUND(100.0*SUM(a.days_present)/SUM(a.working_days),2) AS attendance_pct
+FROM employees e JOIN attendance a ON e.emp_id = a.emp_id
+GROUP BY e.emp_id, e.name
+ORDER BY attendance_pct DESC;
+
+-- 5. Attendance shortage (below 75%)
+SELECT e.name,
+  ROUND(100.0*SUM(a.days_present)/SUM(a.working_days),2) AS attendance_pct
+FROM employees e JOIN attendance a ON e.emp_id = a.emp_id
+GROUP BY e.emp_id, e.name
+HAVING 100.0*SUM(a.days_present)/SUM(a.working_days) < 75;
+
+-- 6. Department-wise headcount, performance and salary
+SELECT d.dept_name, COUNT(DISTINCT e.emp_id) AS employees,
+  ROUND(AVG(pf.score),2) AS avg_score,
+  ROUND(AVG(e.salary),2) AS avg_salary
+FROM departments d
+JOIN employees e ON d.dept_id = e.dept_id
+JOIN performance pf ON e.emp_id = pf.emp_id
+GROUP BY d.dept_name
+ORDER BY avg_score DESC;
+
+-- 7. Rank employees
+SELECT RANK() OVER (ORDER BY AVG(pf.score) DESC) AS rank,
+  e.name, ROUND(AVG(pf.score),2) AS avg_score
+FROM employees e JOIN performance pf ON e.emp_id = pf.emp_id
+GROUP BY e.emp_id, e.name;
+
+-- 8. View for at-risk employees
+CREATE VIEW employee_risk AS
+SELECT e.emp_id, e.name,
+  ROUND((SELECT AVG(score) FROM performance
+         WHERE emp_id = e.emp_id),2) AS avg_score,
+  ROUND((SELECT 100.0*SUM(days_present)/SUM(working_days)
+         FROM attendance WHERE emp_id = e.emp_id),2) AS attendance_pct
+FROM employees e;
+
+SELECT * FROM employee_risk
+WHERE avg_score < 60 OR attendance_pct < 75;
